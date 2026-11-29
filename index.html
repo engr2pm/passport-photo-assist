@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Passport Photo Assist</title>
+  <meta name="description" content="Frame, check and crop a passport photo with your phone camera.">
+  <meta name="theme-color" content="#0f1724">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Photo Assist">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- HOME -->
+  <main id="home" class="screen page">
+    <header class="brand">
+      <img src="icons/icon-192.png" alt="" width="40" height="40">
+      <div>
+        <h1>Passport Photo Assist</h1>
+        <p class="sub">Frame, check and crop a compliant photo</p>
+      </div>
+    </header>
+
+    <section class="card">
+      <label class="field" for="country">
+        <span class="eyebrow">Document</span>
+        <select id="country"></select>
+      </label>
+
+      <div class="spec">
+        <svg id="spec-diagram" viewBox="0 0 120 120" role="img" aria-label="Photo dimensions diagram"></svg>
+        <dl id="spec-list"></dl>
+      </div>
+      <p class="source">Based on <a id="spec-source" href="#" target="_blank" rel="noopener">travel.state.gov</a>. Rules can change, so confirm there before you print.</p>
+    </section>
+
+    <div class="actions">
+      <button id="btn-camera" class="btn primary" type="button">Open camera</button>
+      <label class="btn secondary" for="file-input">Use an existing photo</label>
+      <input id="file-input" type="file" accept="image/*" hidden>
+    </div>
+    <p id="model-status" class="status" aria-live="polite"></p>
+
+    <section class="tips">
+      <h2>For the best result</h2>
+      <ol>
+        <li><b>Plain white wall.</b> Stand about 2 ft in front of it so no shadow falls behind the head.</li>
+        <li><b>Someone else holds the phone</b> about 4 ft away at eye level, using the rear camera. Selfies distort the face.</li>
+        <li><b>Even, soft light</b> facing the person, like a window. No overhead spotlights.</li>
+        <li><b>Glasses off</b>, hair away from the eyes, neutral expression, both eyes open.</li>
+      </ol>
+    </section>
+  </main>
+
+  <!-- CAMERA -->
+  <section id="camera" class="screen camera" hidden>
+    <div class="cam-top">
+      <button id="btn-close" class="icon-btn" type="button" aria-label="Close camera">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <div id="feedback" class="feedback idle" role="status" aria-live="polite">Starting camera…</div>
+      <button id="btn-flip" class="icon-btn" type="button" aria-label="Switch camera">
+        <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><path d="M9.5 13.5a2.5 2.5 0 0 1 4.6-1.4M14.5 13.5a2.5 2.5 0 0 1-4.6 1.4"/><path d="M14 10.5v1.8h-1.8M10 16.5v-1.8h1.8"/></svg>
+      </button>
+    </div>
+
+    <div id="stage" class="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <div id="countdown" class="countdown" hidden></div>
+    </div>
+
+    <div class="cam-bottom">
+      <button id="btn-timer" class="toggle" type="button" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="7"/><path d="M12 9v4l2.5 2M10 3h4"/></svg>
+        <span>Timer 3s</span>
+      </button>
+      <button id="btn-shutter" class="shutter" type="button" aria-label="Take photo"><span></span></button>
+      <button id="btn-auto" class="toggle" type="button" aria-pressed="true">
+        <svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/></svg>
+        <span>Auto</span>
+      </button>
+    </div>
+    <div id="cam-toast" class="toast" hidden></div>
+  </section>
+
+  <!-- REVIEW -->
+  <main id="review" class="screen page" hidden>
+    <header class="review-head">
+      <button id="btn-retake" class="link-btn" type="button">← Retake</button>
+      <h1>Your photo</h1>
+      <span id="review-spec" class="chip"></span>
+    </header>
+
+    <div class="photo-wrap">
+      <div class="photo-frame">
+        <canvas id="result"></canvas>
+        <canvas id="measure" hidden></canvas>
+      </div>
+      <label class="switch" for="show-measure">
+        <input id="show-measure" type="checkbox">
+        <span>Show measurements</span>
+      </label>
+    </div>
+
+    <section class="card">
+      <h2 class="card-title">Automatic checks <span id="summary" class="pill"></span></h2>
+      <ul id="checks" class="checks"></ul>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Confirm yourself</h2>
+      <ul id="manual" class="manual"></ul>
+    </section>
+
+    <div class="actions">
+      <button id="btn-save-digital" class="btn primary" type="button">Save digital photo</button>
+      <button id="btn-save-sheet" class="btn secondary" type="button">Save 4 × 6 print sheet</button>
+    </div>
+    <p id="save-status" class="status" aria-live="polite"></p>
+    <p class="fine">The digital file suits online renewal. Print the 4 × 6 sheet at a photo kiosk at 100% size with no borders, then cut along the marks. The State Department makes the final decision on every photo.</p>
+  </main>
+
+  <div id="busy" class="busy" hidden><div class="spinner"></div><p id="busy-text">Processing…</p></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
