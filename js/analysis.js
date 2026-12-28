@@ -77,23 +77,21 @@ function estimateCrown(img, m) {
   const s = img.scale;
   const faceH = m.chinY - m.foreheadY;
   const faceW = m.faceRightX - m.faceLeftX;
-  const fallback = m.foreheadY - 0.27 * faceH;
+  // When unsure, guess high: a head that comes out slightly small is still
+  // inside the spec, while one that comes out too big gets its hair cut off.
+  const fallback = m.foreheadY - FALLBACK_CROWN * faceH;
 
-  // Background reference: patches beside the head at forehead level and above
+  // Background reference: a patch on each side of the head. Each side is kept
+  // separately, so a wall lit unevenly from one side still works.
   const pad = faceW * 0.75;
-  const bgY0 = (m.foreheadY - faceH * 0.5) * s, bgY1 = (m.foreheadY) * s;
+  const bgY0 = (m.foreheadY - faceH * 0.6) * s, bgY1 = (m.foreheadY) * s;
   const left = regionStats(img, (m.faceLeftX - pad - faceW * 0.25) * s, bgY0, (m.faceLeftX - pad) * s, bgY1);
   const right = regionStats(img, (m.faceRightX + pad) * s, bgY0, (m.faceRightX + pad + faceW * 0.25) * s, bgY1);
-  const patches = [left, right].filter((p) => p && p.n > 8);
-  if (!patches.length) return { y: fallback, method: 'estimate' };
-  const bg = patches.reduce((a, p) => a.map((v, i) => v + p.rgb[i] / patches.length), [0, 0, 0]);
-  const bgStd = Math.max(...patches.map((p) => p.std));
-  if (bgStd > 22 || (patches.length === 2 && colorDist(left.rgb, right.rgb) > 40)) {
-    return { y: fallback, method: 'estimate' }; // busy background, can't trust a scan
-  }
+  const refs = [left, right].filter((p) => p && p.n > 8 && p.std <= 22).map((p) => p.rgb);
+  if (!refs.length) return { y: fallback, method: 'estimate' }; // busy background, can't trust a scan
+  const isBg = (c) => refs.some((r) => colorDist(c, r) <= 38);
 
-  const thresh = 38;
-  const minY = Math.max(0, (m.foreheadY - faceH * 0.75) * s);
+  const minY = Math.max(0, (m.foreheadY - faceH * 1.0) * s);
   const startY = m.foreheadY * s;
   const gapNeeded = Math.max(3, faceH * s * 0.04);
   let crown = Infinity;
@@ -101,16 +99,65 @@ function estimateCrown(img, m) {
     const x = (m.centerX + f * faceW) * s;
     let lastHair = startY, gap = 0;
     for (let y = startY; y >= minY; y--) {
-      if (colorDist(px(img, x, y), bg) > thresh) { lastHair = y; gap = 0; }
+      if (!isBg(px(img, x, y))) { lastHair = y; gap = 0; }
       else if (++gap >= gapNeeded) break;
     }
     crown = Math.min(crown, lastHair);
   }
   let y = crown / s;
   // Sanity clamp to plausible head proportions
-  const lo = m.foreheadY - 0.6 * faceH, hi = m.foreheadY - 0.06 * faceH;
+  const lo = m.foreheadY - 0.95 * faceH, hi = m.foreheadY - 0.06 * faceH;
   if (y < lo || y > hi) return { y: fallback, method: 'estimate' };
   return { y, method: 'scan' };
+}
+
+const FALLBACK_CROWN = 0.45;
+
+// Most accurate: a hair/skin segmentation of the area around the head.
+// Returns the top of the head in source pixels, or null if it can't tell.
+let segCanvas;
+export function crownFromSegmentation(segmenter, source, W, H, m) {
+  const faceH = m.chinY - m.foreheadY;
+  const faceW = m.faceRightX - m.faceLeftX;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const x0 = clamp(m.faceLeftX - 0.6 * faceW, 0, W), x1 = clamp(m.faceRightX + 0.6 * faceW, 0, W);
+  const y0 = clamp(m.foreheadY - 1.2 * faceH, 0, H), y1 = clamp(m.chinY + 0.2 * faceH, 0, H);
+  const bw = x1 - x0, bh = y1 - y0;
+  if (bw < 8 || bh < 8) return null;
+  const scale = Math.min(1, 512 / Math.max(bw, bh));
+  segCanvas ||= document.createElement('canvas');
+  segCanvas.width = Math.round(bw * scale); segCanvas.height = Math.round(bh * scale);
+  segCanvas.getContext('2d').drawImage(source, x0, y0, bw, bh, 0, 0, segCanvas.width, segCanvas.height);
+
+  const res = segmenter.segment(segCanvas);
+  try {
+    const mask = res.categoryMask;
+    if (!mask) return null;
+    const cats = mask.getAsUint8Array();
+    const mw = mask.width, mh = mask.height;
+    const labels = segmenter.getLabels().map((l) => l.toLowerCase());
+    // Count hair, skin and accessories (e.g. a religious head covering) as head
+    const head = new Set(labels.map((l, i) => (/hair|skin|other/.test(l) ? i : -1)).filter((i) => i >= 0));
+    if (!head.size) return null;
+
+    // Look only across the middle of the head, ignoring stray strands
+    const cx = ((m.centerX - x0) / bw) * mw;
+    const half = ((faceW * 0.38) / bw) * mw;
+    const c0 = Math.max(0, Math.floor(cx - half)), c1 = Math.min(mw, Math.ceil(cx + half));
+    const need = Math.max(2, (c1 - c0) * 0.06);
+    const rowHas = (r) => { let n = 0; for (let c = c0; c < c1; c++) if (head.has(cats[r * mw + c])) n++; return n >= need; };
+    let top = -1;
+    for (let r = 0; r < mh - 2; r++) {
+      if (rowHas(r) && rowHas(r + 1) && rowHas(r + 2)) { top = r; break; }
+    }
+    if (top < 0) return null;
+    const touchesEdge = top === 0 && y0 === 0;
+    const y = y0 + (top / mh) * bh;
+    if (y > m.foreheadY - 0.04 * faceH) return null; // implausible: below the forehead
+    return { y, method: 'segment', touchesEdge };
+  } finally {
+    res.close?.();
+  }
 }
 
 // The face detector is short-range and misses faces that are small in the
@@ -194,7 +241,7 @@ export function measureFace(result, srcW, srcH, img) {
     const c = estimateCrown(img, m);
     m.crownY = c.y; m.crownMethod = c.method;
   } else {
-    m.crownY = m.foreheadY - 0.27 * (m.chinY - m.foreheadY); m.crownMethod = 'estimate';
+    m.crownY = m.foreheadY - FALLBACK_CROWN * (m.chinY - m.foreheadY); m.crownMethod = 'estimate';
   }
   m.headPx = m.chinY - m.crownY;
   return m;

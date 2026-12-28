@@ -1,6 +1,6 @@
-import { FaceLandmarker, FilesetResolver } from '../vendor/mediapipe/vision_bundle.mjs';
+import { FaceLandmarker, FilesetResolver, ImageSegmenter } from '../vendor/mediapipe/vision_bundle.mjs';
 import { SPECS, DEFAULT_SPEC, specGeometry } from './specs.js';
-import { measureFace, solveCrop, renderCrop, runChecks, liveFeedback, downsample, detectAnyScale } from './analysis.js';
+import { measureFace, solveCrop, renderCrop, runChecks, liveFeedback, downsample, detectAnyScale, crownFromSegmentation } from './analysis.js';
 import { drawOverlay, drawMeasurements, guideRect } from './overlay.js';
 import { digitalPhoto, printSheet, saveBlob } from './output.js';
 
@@ -53,6 +53,21 @@ async function createLandmarker(runningMode) {
 }
 const getVideoLandmarker = async () => (videoLandmarker ||= await createLandmarker('VIDEO'));
 const getImageLandmarker = async () => (imageLandmarker ||= await createLandmarker('IMAGE'));
+
+// Hair/skin segmentation, used to find the exact top of the head on the final photo
+let segmenterPromise;
+function getSegmenter() {
+  segmenterPromise ||= (async () => {
+    const opts = (delegate) => ({
+      baseOptions: { modelAssetPath: new URL('models/selfie_multiclass_256x256.tflite', location.href).href, delegate },
+      runningMode: 'IMAGE', outputCategoryMask: true, outputConfidenceMasks: false,
+    });
+    const fs = await fileset();
+    try { return await ImageSegmenter.createFromOptions(fs, opts('GPU')); }
+    catch (e) { console.warn('Segmenter GPU failed, using CPU', e); return ImageSegmenter.createFromOptions(fs, opts('CPU')); }
+  })().catch((e) => { console.warn('Segmenter unavailable', e); segmenterPromise = null; return null; });
+  return segmenterPromise;
+}
 
 // ---------- Screens ----------
 function show(screen) {
@@ -129,7 +144,7 @@ function initHome() {
 
   // Warm up the model in the background
   el.modelStatus.textContent = 'Loading face model…';
-  getVideoLandmarker().then(() => { el.modelStatus.textContent = ''; })
+  getVideoLandmarker().then(() => { el.modelStatus.textContent = ''; getSegmenter(); })
     .catch((e) => { console.error(e); el.modelStatus.textContent = 'The face model did not load. Check your connection and reload.'; });
 }
 
@@ -153,6 +168,7 @@ async function openCamera() {
   }
   try { state.wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* optional */ }
   getImageLandmarker().catch(() => {});
+  getSegmenter();
   try { await getVideoLandmarker(); } catch { setFeedback({ level: 'bad', text: 'Face model failed to load' }); return; }
   state.running = true;
   requestAnimationFrame(loop);
@@ -315,6 +331,14 @@ async function processStill(canvas, source) {
   const img = downsample(canvas, W, H, 640);
   const m = measureFace(res, W, H, img);
   if (!m.faces) return fail('No face found. Make sure the whole face is visible and well lit.');
+  // Refine the top of the head with segmentation when the model is available
+  const seg = await getSegmenter();
+  if (seg) {
+    try {
+      const c = crownFromSegmentation(seg, canvas, W, H, m);
+      if (c) { m.crownY = c.y; m.crownMethod = c.method; m.headPx = m.chinY - m.crownY; }
+    } catch (e) { console.warn('Segmentation failed', e); }
+  }
   const spec = state.spec;
   const solve = solveCrop(m, spec, W, H);
   if (!solve.ok) return fail(solve.message);
@@ -323,7 +347,7 @@ async function processStill(canvas, source) {
   const photo = renderCrop(canvas, solve.crop, outPx);
   const checks = runChecks(m, solve, spec, photo, solve.crop.size);
   if (m.faces > 1) checks.unshift({ id: 'faces', label: 'One person only', status: 'fail', detail: 'More than one face was found in the photo' });
-  state.result = { photo, solve, checks, source };
+  state.result = { photo, solve, checks, source, crownMethod: m.crownMethod };
   busy(false);
   showReview();
   return true;

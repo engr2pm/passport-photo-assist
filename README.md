@@ -50,11 +50,12 @@ Every guide, check and crop is driven by `js/specs.js`. Add an entry with the ph
 | `js/app.js` | Camera, detection loop, screens |
 | `vendor/mediapipe/` | MediaPipe Tasks Vision 0.10 (Apache 2.0) with its WASM runtime |
 | `models/face_landmarker.task` | MediaPipe Face Landmarker model |
+| `models/selfie_multiclass_256x256.tflite` | MediaPipe hair and skin segmentation model, used to find the top of the head |
 | `sw.js`, `manifest.webmanifest`, `icons/` | PWA install and offline cache |
 
 ## Known limits
 
-- **Top of hair.** Found by scanning up from the forehead to where the background starts. On a busy background it falls back to an estimate, and the head-height check says so.
+- **Top of hair.** The saved photo uses MediaPipe hair and skin segmentation to find it. The live guide scans up from the forehead to where the wall starts, comparing each side of the head to the wall on that side. If neither works, it guesses on the high side, and the head-height check says it was estimated.
 - **Glasses.** Not detected automatically; they're on the manual checklist.
 - **Browser camera control.** The browser picks focus and exposure. Good light matters more than in the native camera app.
 - **Final acceptance.** The State Department decides. Confirm current rules at travel.state.gov before printing.

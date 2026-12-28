@@ -1,5 +1,5 @@
 // Offline cache: the app shell, face model and WASM runtime.
-const VERSION = 'ppa-v1';
+const VERSION = 'ppa-v2';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/app.js', 'js/specs.js', 'js/analysis.js', 'js/overlay.js', 'js/output.js',
@@ -7,6 +7,7 @@ const FILES = [
   'vendor/mediapipe/wasm/vision_wasm_internal.js',
   'vendor/mediapipe/wasm/vision_wasm_internal.wasm',
   'models/face_landmarker.task',
+  'models/selfie_multiclass_256x256.tflite',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
 ];
 
